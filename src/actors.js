@@ -58,8 +58,10 @@ import { east, south, inCentre, streets } from './streets.js'
 import { drenched, splashed } from './splashed.js'
 import { resident, residentWhenSeen } from './residents.js'
 import { chassis } from './dynamics.js'
+import { rideOf } from './rides.js'
+import { unwear, wear } from './dents.js'
 import * as T from 'three'
-import { firstLocal, localCar, yerevanMix } from './yerevanMix.js'
+import { firstLocal, localCar, localNames, yerevanMix } from './yerevanMix.js'
 import { paint, models, mat, scene, mesh, std, V, PI, closeAutos, damp, rnd, pick, phone, warmUp } from './engine.js'
 import { ground, levels } from './cascade.js'
 export const delta = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a))
@@ -724,8 +726,8 @@ export function vehicle(i, x, z, angle, paintColor, cab = false, service = null)
   scene.add(group)
   group.add(obj)
   group.visible = false
-  // On a phone the detailed car follows later. Until then the one for distant
-  // traffic is good enough.
+  // On a phone every detailed car follows later, on a computer the local ones do.
+  // Until then the one for distant traffic is good enough.
   const here = () => models[closeAutos[i]]?.scene
   if (!commonAxles.has(i)) commonAxles.set(i, here() ? axleLayout(here()) : axlesOf(closeAutos[i]))
   const custom = service?.plate
@@ -788,6 +790,7 @@ export function vehicle(i, x, z, angle, paintColor, cab = false, service = null)
     rigs.add(() => {
       if (coming || (group.visible && detail.parent === obj)) return false
       detail.removeFromParent()
+      unwear(detail)
       for (const m of privateMaterials) {
         m.dispose()
         for (const bulbs of [headlamps, brake]) {
@@ -825,10 +828,15 @@ export function vehicle(i, x, z, angle, paintColor, cab = false, service = null)
     shadow,
     axles,
     body: chassis(),
-    mass: service ? service.mass : local ? local.mass : name === 'SUV' ? 2070 : name === 'hatchback' ? 1290 : 1680,
+    // Not the name: a taxi drives like the car it is.
+    ride: rideOf(service?.kind ?? (local ? localNames[i - firstLocal] : name), service?.roof ?? roof),
+    mass: service ? service.mass : local ? local.mass : name === 'SUV' ? 2070 : name === 'hatchback' ? 1290 : name === 'electric GT' ? 2080 : 1680,
     wheels,
     pos: group.position,
     detail(distanceSquared, smooth = false, player = null) {
+      // The lights bring them in bunches, and up close each is heavy. Their plain
+      // models hold up well, so the full ones wait until about 16 m, 13 on a phone.
+      if (local && !local.bus) distanceSquared *= phone ? 2.4 : 1.6
       if(service && !marked){
         marked=serviceBody(service,paint,axles,wheels,brake,headlamps)
         if(custom){
@@ -846,7 +854,8 @@ export function vehicle(i, x, z, angle, paintColor, cab = false, service = null)
         return
       }
       let high = !!here() && detailedCar(obj.children[0] === near && !!near, distanceSquared, smooth)
-      if (high && phone && !near) {
+      // A detailed car that came after the opening brings programs of its own.
+      if (high && (phone || local) && !near) {
         if (!coming) {
           const next = buildNear()
           coming = warmUp(next).catch(() => {}).then(() => {
@@ -861,6 +870,8 @@ export function vehicle(i, x, z, angle, paintColor, cab = false, service = null)
       // Detach hidden hierarchies so Three doesn't walk their matrices.
       obj.clear().add(next)
       if(marked)obj.add(marked)
+      // Repaired cars and damaged ones both catch up when they are drawn again.
+      this.dents ? wear(next, this.dents) : unwear(next)
       this.lights(lit, this.braking)
     },
     beacon(on, time) {

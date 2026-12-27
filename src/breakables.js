@@ -214,6 +214,11 @@ export function breakables(where) {
       }
       return found
     },
+    // Whether something that lay in this place is broken.
+    downAt(x, z) {
+      for (const q of down) if (Math.hypot(q.x - x, q.z - z) < q.reach + 0.5 && q.pieces.some((p) => toPiece(p, x, z).d < 0.35)) return true
+      return false
+    },
     hit(q, dir, force) {
       const floor = where.floor(q.x, q.z), l = Math.hypot(dir.x, dir.z) || 1
       q.down = { since: clock, t: 0, dir: { x: dir.x / l, z: dir.z / l }, floor, moving: true, parts: null }

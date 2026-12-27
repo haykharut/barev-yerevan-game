@@ -70,6 +70,10 @@ export function treeFelling() {
           }
       return found
     },
+    downAt(x, z) {
+      for (const { tree } of down.values()) if (Math.hypot(tree[0] - x, tree[1] - z) < 0.7) return true
+      return false
+    },
     // dx, dz is the way it was pushed.
     fell(tree, dx, dz) {
       const l = Math.hypot(dx, dz) || 1

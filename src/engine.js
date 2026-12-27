@@ -186,7 +186,7 @@ if (cascades) {
     light.shadow.normalBias = 0.033
   }
 }
-const skyDome = new Sky()
+export const skyDome = new Sky()
 skyDome.scale.setScalar(100000)
 skyDome.material.uniforms.turbidity.value = 3.4
 skyDome.material.uniforms.rayleigh.value = 2.1
@@ -355,12 +355,15 @@ export const autos = [
 export const closeAutos = [autos[0], 'family-sedan1', autos[2], autos[6], autos[5], autos[5], autos[6], ...localNames.map((name) => 'local-car-' + name)]
 export const trees = ['plane-tree0', 'plane-tree2', 'lombardy-poplar2', 'norway-spruce2', 'sugar-maple2']
 // Nothing here is in the first view on Republic Square. A phone gets it after
-// the city has opened, in the order people come across it.
+// the city has opened, in the order people come across it. A computer opens with
+// all of it but the detailed cars of Yerevan, which are only drawn from close by.
 const lean = phone && !!window.phoneTextures && !window.bundleFiles
 const late = lean
   ? [faces[2], autos[0], ...faces.filter((_, i) => i !== 2), 'family-sedan1', 'suv', 'electric-gt1', ...closeAutos.slice(firstLocal), 'wildflower-patch', 'babajanyan', 'reindeer', 'roe-deer']
-  : []
+  : closeAutos.slice(firstLocal)
 const expected = new Map(late.map((name) => [name, []]))
+// Nothing of this is on Mount Aragats. The taxi there is a family-sedan1.
+const cityOnly = ['suv', 'electric-gt1', ...closeAutos.slice(firstLocal), 'wildflower-patch', 'babajanyan', 'reindeer', 'roe-deer']
 // Hands over a model: right away, or as soon as it is here.
 export function arrival(name, use) {
   if (expected.has(name)) expected.get(name).push(use)
@@ -395,6 +398,12 @@ export function twin(texture) {
   small.find((q) => q.textures.includes(texture))?.textures.push(copy)
   return copy
 }
+// A phone on Mount Aragats has let go of the city, see cityGone.js.
+let cityHere = true
+export function cityOver() {
+  cityHere = false
+  extras.stop()
+}
 // Called once people are in the city.
 export async function sharpen() {
   if (!small.length) return 0
@@ -407,6 +416,7 @@ export async function sharpen() {
       {
         read: (q) => (q.url.endsWith('.ktx2') ? basis.loadAsync(q.url) : q.read(q.url)),
         show: (t) => renderer.initTexture(t),
+        wanted: () => cityHere,
         // A phone unpacks one at a time and lets it go before the next.
         ...(phone && { several: 1, apart: 300, before: (q) => shared.includes(q.name) || letPicturesGo(q.textures) }),
       },
@@ -622,6 +632,23 @@ export async function load(progress) {
     }
   }
   let rest
+  const others = late.map((name) => {
+    const path = './models/' + name + '.glb'
+    return {
+      async fetch() {
+        const response = await fetch(manager.resolveURL(path))
+        if (!response.ok) throw missing(path, response.status)
+        return response.arrayBuffer()
+      },
+      async show(bytes) {
+        if (!cityHere && cityOnly.includes(name)) return
+        const gltf = await loader.parseAsync(bytes, './models/')
+        if (recovery) await lighten(gltf.scene)
+        arrived(name, gltf)
+        if (lean) letPicturesGo(picturesOf(gltf.scene))
+      },
+    }
+  })
   if (lean) {
     jobs.sort((a, b) => early.has(b.name) - early.has(a.name))
     let left = jobs.filter((q) => early.has(q.name)).length
@@ -638,27 +665,14 @@ export async function load(progress) {
     await Promise.race([buildable, rest])
     models[trees[0]] = models[trees[1]]
     for (const name of late) if (soles[name]) models[name] = { scene: new T.Group().add(placeholder(name, figure('aram'))), animations: [] }
-    const others = late.map((name) => {
-      const path = './models/' + name + '.glb'
-      return {
-        async fetch() {
-          const response = await fetch(manager.resolveURL(path))
-          if (!response.ok) throw missing(path, response.status)
-          return response.arrayBuffer()
-        },
-        async show(bytes) {
-          const gltf = await loader.parseAsync(bytes, './models/')
-          if (recovery) await lighten(gltf.scene)
-          arrived(name, gltf)
-          letPicturesGo(picturesOf(gltf.scene))
-        },
-      }
-    })
     // The line is free while the city is being built. After an interrupted
     // launch memory comes first, so then they wait until it has opened.
     if (!recovery) rest.then(() => fetchAhead(others), () => {})
     bringLate = () => lateArrivals(others).finally(() => basis.dispose())
-  } else await download()
+  } else {
+    await download()
+    bringLate = () => lateArrivals(others)
+  }
   // Tevy's two plane meshes share UV layouts. Keep the full bark and leaf
   // maps when the branches simplify. Lean mode aliases both to the small tree.
   const planeMaterials = new Map()
@@ -886,16 +900,30 @@ export function mesh(g, m, x = 0, y = 0, z = 0, shadows = true, parent = scene) 
   return obj
 }
 export const vegetation = []
-export function tree(x, y, z, h, type = 1, angle = rnd(0, TAU), withCollider = true) {
-  const master = models[trees[type]].scene
-  if (!master.userData.ht) {
-    master.userData.ht = new T.Box3().setFromObject(master).getSize(V()).y
+// A plane tree that stands by itself is drawn in full only from close by. Its
+// shadow follows, and that is most of its cost: every shadow map draws the tree again.
+const planeNear = 16
+function plant(model, h) {
+  if (!model.userData.ht) {
+    model.userData.ht = new T.Box3().setFromObject(model).getSize(V()).y
   }
-  let scale = h / master.userData.ht
-  const inst = master.clone()
+  const inst = model.clone()
+  inst.scale.setScalar(h / model.userData.ht)
+  return inst
+}
+export function tree(x, y, z, h, type = 1, angle = rnd(0, TAU), withCollider = true) {
+  const model = models[trees[type]].scene, small = models[trees[1]].scene
+  let inst = plant(model, h)
+  if (type === 0 && model !== small) {
+    const near = inst
+    // tools/car-walls.js knows by this name that a hidden trunk still stops a car.
+    near.traverse((o) => { if (o.isMesh) o.name += '_lod0' })
+    inst = new T.LOD().addLevel(near, 0).addLevel(plant(small, h), planeNear, 0.08)
+    // The bed of soil below it asks how tall it is.
+    inst.userData.ht = h
+  }
   inst.position.set(x, y, z)
   inst.rotation.y = angle
-  inst.scale.setScalar(scale)
   inst.traverse((o) => {
     if (o.isMesh) {
       o.castShadow = true

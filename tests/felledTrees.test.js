@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { carWalls } from '../src/carWalls.js'
 import assert from 'node:assert/strict'
 import { absence, breakingSpeed, pose, treeFelling } from '../src/felledTrees.js'
 
@@ -38,4 +39,11 @@ test('the fall ends flat and the new tree reaches its full size', () => {
   assert.ok(pose(2).lean > 1.4 && pose(2).lean < 1.6)
   assert.equal(pose(60), null)
   assert.equal(pose(80, 9).scale, 1)
+})
+
+test('What a car knocked down is not solid any more', () => {
+  const contact = carWalls({ boxes: [[1000], [1000], [20], [20], [0], [0], [100]], posts: [[], [], [], []] })
+  assert.ok(contact(10.6, 10, 0.93, 0))
+  contact.gone = (o) => Math.hypot(o.x - 10, o.z - 10) < 0.7
+  assert.equal(contact(10.6, 10, 0.93, 0), null)
 })
