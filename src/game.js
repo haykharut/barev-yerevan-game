@@ -3040,10 +3040,14 @@ export function game(world, home) {
       landingText = next.flight.toFixed(1) + ' s in air'
       landingTime = 1.25
     }
-    if (!input.dragging && t - lastDrag > 1.33) yaw += delta(yaw, rideYaw) * (1 - Math.exp(-dt * 6.5))
+    if (!input.dragging && t - lastDrag > 1.33) {
+      // In a slide look partly where the car goes, not only where it points.
+      const slip = car.body.slide && carSpeed > 4 ? delta(rideYaw, Math.atan2(hSpeed.x, -hSpeed.z)) : 0
+      yaw += delta(yaw, rideYaw + slip * 0.4 * car.body.slide) * (1 - Math.exp(-dt * 6.5))
+    }
     car.group.rotation.y = PI - rideYaw
-    car.update(dt, carSpeed, -steer, v * carSpeed < 0 || drift)
-    contacts.tyres(car, carSpeed, drift, dt)
+    car.update(dt, carSpeed, -clamp((car.body.wheel ?? 0) / 0.57, -1, 1), v * carSpeed < 0 || drift)
+    contacts.tyres(car, hSpeed, drift, dt)
     const airText =
       car.body.hang > 0.14 ? car.body.hang.toFixed(1) + ' s in air' : landingTime > 0 ? landingText : ''
     el('speed').innerHTML =
@@ -3052,7 +3056,7 @@ export function game(world, home) {
       ' <b>KM/H</b><div class="boost"><div style="width:' +
       boost * 100 +
       '%"></div></div>'
-    soundscape(dt, Math.abs(carSpeed), true, 0, false)
+    soundscape(dt, Math.abs(carSpeed), true, 0, false, false, car.body.load > 0.05 ? car.body.slide : 0)
   }
   let previousUpper = '',
     crossCountry = false,

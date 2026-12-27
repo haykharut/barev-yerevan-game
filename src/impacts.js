@@ -507,7 +507,7 @@ export function interactions(people, garage, fleet, onNote, onCoals, onDuck, onS
     marks.fill(null)
     for (let n = 0; n < steps; n++) {
       const before = forward(yaw)
-      const a = propel(b, velocity, yaw, steer, throttle, boost, drift, h, car.name === 'electric GT')
+      const a = propel(b, velocity, yaw, steer, throttle, boost, drift, h, car.name === 'electric GT', true)
       const dir = forward(a)
       const motion = velocity.clone().normalize(),
         force = velocity.length()
@@ -678,7 +678,8 @@ export function interactions(people, garage, fleet, onNote, onCoals, onDuck, onS
   let slot = 0,
     dustTime = 0
   scene.add(tracks)
-  function tyres(car, speed, drift, dt) {
+  function tyres(car, velocity, drift, dt) {
+    const speed = velocity.length(), slide = drift ? 1 : car.body.slide || 0
     const p = car.pos
     if ((!inCentre(p.x) && p.z < 1.8) || onSteps(p.x, p.z) || car.body.load < 0.05 || Math.abs(speed) < 3)
       return
@@ -695,10 +696,11 @@ export function interactions(people, garage, fleet, onNote, onCoals, onDuck, onS
         )
         const bit = effect(leaf, Math.random() > 0.42 ? grass : dirt, V(x, 0.17, z), 0.34, v)
         bit.rotation.set(Math.random(), Math.random() * 3, Math.random())
-      } else if (drift) {
+      } else if (slide > 0.2) {
         mark.position.set(x, 0.021, z)
-        mark.rotation.set(-PI / 2, car.group.rotation.y, 0, 'YXZ')
-        mark.scale.set(0.162, Math.abs(speed) * dt + 0.08, 1)
+        // Along the way the tyre went, not the way the car points.
+        mark.rotation.set(-PI / 2, Math.atan2(velocity.x, velocity.z), 0, 'YXZ')
+        mark.scale.set(0.09 + 0.072 * slide, Math.abs(speed) * dt + 0.08, 1)
         mark.updateMatrix()
         tracks.setMatrixAt(slot, mark.matrix)
         slot = (slot + 1) % tracks.instanceMatrix.count

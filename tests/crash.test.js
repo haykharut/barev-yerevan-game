@@ -10,7 +10,7 @@ function scrape(degrees, speed, seconds = 1) {
   const v = { x: d.x * speed, z: d.z * speed }, p = { x: -girth - reach * d.x - 0.02, z: 0 }
   let yaw = start, deepest = 0
   for (let i = 0; i < seconds * 120; i++) {
-    yaw = propel(body, v, yaw, 0, 1, false, false, h)
+    yaw = propel(body, v, yaw, 0, 1, false, false, h, false, true)
     const to = way(yaw)
     for (const s of [-reach, 0, reach]) {
       const depth = p.x + v.x * h + to.x * s + girth

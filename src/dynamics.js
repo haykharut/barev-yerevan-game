@@ -1,3 +1,5 @@
+import { corner } from './tyres.js'
+
 // Positions are in metres. A vehicle's origin is the tyre contact plane at rest.
 // +Z is the local nose and +X the left side. Pitch raises the rear.
 const G = 9.81
@@ -32,7 +34,8 @@ export function chassis(tall = 1) {
 
 // Resolve longitudinal speed and side-slip separately. Steering and motor torque
 // require tyre contact. A free vehicle retains its world-space velocity.
-export function propel(body, velocity, yaw, steer, throttle, boost, drift, h, gt = false) {
+// tyres: each axle holds on its own, see tyres.js. Mount Aragats still drives without.
+export function propel(body, velocity, yaw, steer, throttle, boost, drift, h, gt = false, tyres = false) {
   const grip = body.load
   if (grip === 0) {
     body.yawRate = approach(body.yawRate, 0, 0.32, h)
@@ -45,23 +48,36 @@ export function propel(body, velocity, yaw, steer, throttle, boost, drift, h, gt
   let forward = velocity.x * s - velocity.z * c
   const braking = throttle * forward < 0
   const limitSpeed = gt ? (boost ? 60 : 44) : boost ? 40 : 26
-  const steerAngle = (steer * (drift ? 0.73 : 0.57)) / (1 + Math.abs(forward) * 0.084)
-  const turning = (forward * Math.tan(steerAngle)) / 2.81
-  const target = limit(turning, drift ? 2.45 : 1.86)
-  body.yawRate = approach(body.yawRate, target, grip * (drift ? 6.6 : 10) * (1 - 0.75 * skid), h)
+  let engine =
+    throttle * (braking ? (gt ? 21 : 17) : gt && throttle > 0 ? (boost ? 24 : 14.8) : boost ? 19.5 : 10.7)
+  // A motor pulls hardest from a standstill and has less left near the top.
+  if (tyres && throttle > 0 && forward > 0) engine *= 1 - 0.3 * Math.min(1, forward / limitSpeed) ** 2
+  let slid = 0
+  if (tyres) {
+    slid = corner(body, forward, velocity.x * c + velocity.z * s, steer, engine, drift, h, gt)
+  } else {
+    const steerAngle = (steer * (drift ? 0.73 : 0.57)) / (1 + Math.abs(forward) * 0.084)
+    const turning = (forward * Math.tan(steerAngle)) / 2.81
+    const target = limit(turning, drift ? 2.45 : 1.86)
+    body.yawRate = approach(body.yawRate, target, grip * (drift ? 6.6 : 10) * (1 - 0.75 * skid), h)
+  }
   const next = yaw + body.yawRate * h
   const nx = Math.sin(next),
     nz = -Math.cos(next)
+  if (tyres) {
+    // What the tyres did to the sideways speed.
+    const push = slid - (velocity.x * c + velocity.z * s)
+    velocity.x += push * c
+    velocity.z += push * s
+  }
   forward = velocity.x * nx + velocity.z * nz
   const lateral = -velocity.x * nz + velocity.z * nx
   const traction = grip * h
-  let engine =
-    throttle * (braking ? (gt ? 21 : 17) : gt && throttle > 0 ? (boost ? 24 : 14.8) : boost ? 19.5 : 10.7)
   if (forward > limitSpeed && throttle > 0) engine = 0
   if (forward < -10 && throttle < 0) engine = 0
   const drag = forward * (0.061 + (gt ? 0.00325 : 0.0045) * Math.abs(forward))
   const resistance =
-    Math.sign(forward) * Math.min(Math.abs(forward) / traction, (throttle ? 0.36 : 1.63) + (drift ? 8.4 : 0))
+    Math.sign(forward) * Math.min(Math.abs(forward) / traction, (throttle ? 0.36 : 1.63) + (drift ? (tyres ? 6 : 8.4) : 0))
   const slopeX = body.gradeX || 0
   const force = G / (1 + body.grade * body.grade + slopeX * slopeX)
   const downhill = force * body.grade,
@@ -74,11 +90,13 @@ export function propel(body, velocity, yaw, steer, throttle, boost, drift, h, gt
   // The handbrake lets the rear tyres slide without rotating the velocity instantly.
   const side = parked
     ? 0
-    : approach(lateral + (downhill * nx - lateralGravity * nz) * traction, 0, (drift ? 2.1 : 14) * (1 - 0.8 * skid) * grip, h)
+    : tyres
+      ? lateral + (downhill * nx - lateralGravity * nz) * traction
+      : approach(lateral + (downhill * nx - lateralGravity * nz) * traction, 0, (drift ? 2.1 : 14) * (1 - 0.8 * skid) * grip, h)
   velocity.x = nx * forward - nz * side
   velocity.z = nz * forward + nx * side
   body.pitchRate -= limit(accel, 16) * 0.27 * (body.tall ?? 1) * traction
-  body.rollRate += limit(forward * body.yawRate, 18) * 0.47 * (body.tall ?? 1) * traction
+  body.rollRate += limit(tyres && Math.abs(forward) > 5 ? body.pull : forward * body.yawRate, 18) * 0.47 * (body.tall ?? 1) * traction
   return next
 }
 

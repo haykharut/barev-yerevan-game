@@ -1,4 +1,4 @@
-# Car physics: plan and first iteration
+# Car physics: plan and two iterations
 
 Branch `hayk/car-physics`, on top of the richer streets pull request (`14895fd`). Working notes. Drop this file before a pull request.
 
@@ -31,6 +31,28 @@ Branch `hayk/car-physics`, on top of the richer streets pull request (`14895fd`)
 | How high people fly | `carried()`, 1.2 | m/s |
 | Lean of tall cars | `tall` in `actors.js` | 0.9 to 1.6 |
 
+## Iteration 2: handling
+
+What was wrong: the car cornered at up to 3.4 g without sliding, so 90 km/h turned almost as tightly as 20. The handbrake slide disappeared the moment the key was let go.
+
+- **Two axles** (`src/tyres.js`): front and rear tyres hold separately, best at 8 degrees of slip, then less. From Marco Monster, "Car Physics for Games", https://rsms.me/etc/car-physics/
+- **Steering by speed**: full lock while parking, at speed only as much as the tyres can use. Common in racing games, https://gamedeveloper.com/design/implementing-racing-games-an-intro-to-different-approaches-and-their-game-design-trade-offs
+- **Weight**: braking loads the front and turns in, power loads the rear.
+- **Handbrake**: halves the rear grip. The tail comes out and returns over about a second.
+- **Help**: the front wheels follow the slide by themselves, and turning past 35 degrees is damped.
+- **Motor**: strongest from a standstill, 30% less near the top. Top speeds are the same.
+- **Seen and heard**: wheels show the real angle, marks follow the path, tyres rub, the camera looks partly where the car goes.
+
+| Full lock, saloon | Before | Now |
+| --- | --- | --- |
+| 36 km/h at entry | 11 m radius | 16 m |
+| 72 km/h | 13 m | 24 m |
+| 94 km/h | 14 m | 29 m |
+
+Radius two seconds into the turn at just over half throttle.
+
+Numbers to turn in `tyres.js`: `hold` 20.5 (grip, higher turns tighter), handbrake `0.5` (lower slides more), `help` 0.8 and 0.35 (lower is harder to catch), camera `0.4` in `game.js`.
+
 ## Next
 
 1. **Playtest this first** and settle the numbers above.
@@ -38,11 +60,11 @@ Branch `hayk/car-physics`, on top of the richer streets pull request (`14895fd`)
 3. **Suspension**: springs per car, so an off-roader wallows and the electric cars stay flat. Now all cars share one spring.
 4. **Weight in driving**: heavy cars pull away and brake more slowly. This changes the timed missions, so check Wedding Express.
 5. **Parts**: glass that cracks, doors and bumpers that hang or fall off.
-6. **Mount Aragats** has its own driving code and still has the old contacts.
+6. **Mount Aragats** has its own driving code and still has the old contacts and the old handling.
 
 ## Not checked
 
-- How it feels at the wheel. It was only driven by a script.
+- How it feels at the wheel. It was only driven by a script, handling included.
 - Frame time on a real graphics chip. The first dent of a car reads its whole shape once.
 - Phones.
 - Fire engines, ambulances and buses do not dent.
