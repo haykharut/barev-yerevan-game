@@ -72,6 +72,9 @@ export function signalHeads(group, lamps, owns) {
       batch.setMatrixAt(3 * k + j, q.matrix)
     }
   })
+  // Part of the mast for whoever knocks it over. Without power it is dark.
+  batch.userData.glow = true
+  group.userData.things?.push(batch)
   group.add(batch)
   let last = -1
   group.userData.signals = () => {

@@ -13,6 +13,8 @@ import { dist, delta } from './actors.js'
 import { waterFX, blaster } from './waterKit.js'
 import { actionSound, impact, splashSound } from './sound.js'
 import { parks } from './city.js'
+import { furniture } from './breakables.js'
+import { breakingSpeed, felling } from './felledTrees.js'
 import { knockPerson, react, shoved, sparks } from './knocked.js'
 
 const lawn = (x, z) =>
@@ -104,6 +106,8 @@ export function interactions(people, garage, fleet, onNote, onCoals, onDuck, onS
     return pump.localToWorld(V(0, 0, 0.39))
   }
 
+  const leafBit = new T.BoxGeometry(0.13, 0.012, 0.09), barkBit = new T.BoxGeometry(0.05, 0.05, 0.22)
+  const leafGreen = flat(0x55702f), barkBrown = flat(0x6b5038)
   const flash = document.getElementById('contact')
   let shake = 0,
     cooldown = 0,
@@ -117,6 +121,18 @@ export function interactions(people, garage, fleet, onNote, onCoals, onDuck, onS
     spark(at, amount * 2.3)
     shake = Math.max(shake, amount * 0.127)
     cooldown = 0.15
+  }
+  // Bark at the foot of a broken tree and leaves out of its crown.
+  function splinter(at, dir, h) {
+    actionSound('crash', clamp(h * 0.04, 0.2, 0.5))
+    impact()
+    for (let i = 0; i < 26; i++) {
+      const leaf = i > 7
+      const from = at.clone().add(V((Math.random() - 0.5) * h * (leaf ? 0.3 : 0.05), leaf ? h * (0.35 + 0.4 * Math.random()) : 0.4, (Math.random() - 0.5) * h * (leaf ? 0.3 : 0.05)))
+      const item = effect(leaf ? leafBit : barkBit, leaf ? leafGreen : barkBrown, from, 0.6 + Math.random() * 0.7,
+        V(Math.random() - 0.5, Math.random() * 0.7, Math.random() - 0.5).multiplyScalar(leaf ? 3 : 5).addScaledVector(dir, 2.5))
+      item.rotation.set(Math.random() * 3, Math.random() * 6, 0)
+    }
   }
   function knockProp(o, dir, force) {
     if (o.down) return
@@ -436,8 +452,37 @@ export function interactions(people, garage, fleet, onNote, onCoals, onDuck, onS
           if (!normal.lengthSq()) normal = motion.clone().negate()
         }
         if (inCentre(X)) {
+          const smash = (thing, force) => {
+            furniture.current.hit(thing, motion, force)
+            crash(V(thing.x, Y + 0.45, thing.z), clamp(force * 0.35, 1.3, 9))
+            velocity.multiplyScalar(1 - 0.03 - (thing.kind === 'post' ? 0.22 : 0.12) * (thing.need / force))
+          }
           const wall = streets.contact(X, Z, radius, Y)
-          if (wall && wall.x * (X - ox) + wall.z * (Z - oz) < 0) normal = V(wall.x, 0, wall.z).normalize()
+          if (wall && wall.x * (X - ox) + wall.z * (Z - oz) < 0) {
+            const thing = wall.site && furniture.current?.owner(wall.site, X, Z)
+            if (thing && force > thing.need) smash(thing, force)
+            else normal = V(wall.x, 0, wall.z).normalize()
+          }
+          const tree = !normal && felling.near(X, Z, radius)
+          if (tree && Math.abs(Y - ground(tree[0], tree[1], Y)) < 1.4) {
+            const dx = X - tree[0], dz = Z - tree[1], need = breakingSpeed(tree[2])
+            if (dx * (X - ox) + dz * (Z - oz) < 0) {
+              if (force > need) {
+                felling.fell(tree, motion.x, motion.z)
+                splinter(V(tree[0], Y, tree[1]), motion, tree[2])
+                shake = Math.max(shake, 0.03 + tree[2] * 0.006)
+                velocity.multiplyScalar(1 - 0.05 - 0.3 * (need / force))
+              } else normal = V(dx, 0, dz).normalize()
+            }
+          }
+          const met = !normal && furniture.current?.near(X, Z, radius)
+          if (met && Math.abs(Y - ground(met.thing.x, met.thing.z, Y)) < 1.2) {
+            const { thing, dx, dz, d } = met
+            if (d < 0.01 || dx * (X - ox) + dz * (Z - oz) < 0) {
+              if (force > thing.need) smash(thing, force)
+              else if (d >= 0.01) normal = V(dx, 0, dz).normalize()
+            }
+          }
         } else
           for (const o of obstacles) {
             if (o.down || !near(X, Z, o, radius) || !overlapsHeight(o, Y)) continue

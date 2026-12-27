@@ -846,8 +846,13 @@ export function decal(m, x, y, z, w, h, ry = 0, rx = 0) {
   submit(plane, m, x, y, z, w, h, 1, rx, ry, 0, 0xffffff, false)
 }
 let staticParts = []
+// The batches of everything placed by hand, for whoever has to move a piece.
+export const placed = []
+// The groups of the hand-made places, see build() in places.js.
+export const sets = []
 export function indexStreetFixtures() {
   const update = streetFixtures(scene, staticParts)
+  placed.push(...staticParts)
   staticParts = null
   return update
 }

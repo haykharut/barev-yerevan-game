@@ -1128,12 +1128,15 @@ export function makeNetwork(data, room = roadRoom) {
     }
     if (clear) addTo(features, size, pts, 4, { type: 'driveway', w: Math.min(w * 0.86, 2.81), pts })
   }
-  function contact(x, z, r, y = 0) {
+  // A site that is gone, like a bench that a car broke, is in nobody's way.
+  // without(site) leaves out others.
+  function contact(x, z, r, y = 0, without = null) {
     const fir = treeContact(x, z, r, y)
     if (fir) return fir
     let found = null,
       best = r * r
     for (const edge of query(walls, x, z, 24)) {
+      if (edge.site && (edge.site.gone || without?.(edge.site))) continue
       if (edge.site?.deck && y < edge.h - 3.5) continue
       if (beneath(edge.site, x, z, y)) continue
       if ((edge.site?.carsOnly && r < 0.63) || (edge.site?.ledge && y > edge.h - 0.37)) continue
@@ -1146,16 +1149,17 @@ export function makeNetwork(data, room = roadRoom) {
         dd = dx * dx + dz * dz
       if (dd < best) {
         best = dd
-        found = { x: dx, z: dz }
+        found = { x: dx, z: dz, site: edge.site }
       }
     }
     return found
   }
-  function solid(x, z, y = 0) {
+  const sitesAt = (x, z) => query(buildings, x, z, 32).filter((b) => b.site && insidePolygon(b.pts, x, z)).map((b) => b.site)
+  function solid(x, z, y = 0, without = null) {
     return query(buildings, x, z, 32).some(
       (b) =>
         (!b.site ||
-          (!beneath(b.site, x, z, y) &&
+          (!b.site.gone && !without?.(b.site) && !beneath(b.site, x, z, y) &&
             (!b.site.deck || y > b.h - 3.5) &&
             y < b.h - (b.site.ledge ? 0.37 : 0.04))) &&
         (b.pts !== lovers || gardenWalk(x, z) == null) &&
@@ -1274,6 +1278,7 @@ export function makeNetwork(data, room = roadRoom) {
     lovers,
     poplavok,
     registerSite,
+    sitesAt,
     pool,
     lake,
     stationPool,

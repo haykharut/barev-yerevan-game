@@ -50,7 +50,14 @@ import { trimCells, detailCount } from './streetDetail.js'
 import { trimStone } from './trimStone.js'
 import { teryanPaving } from './teryanPlan.js'
 import { signalHeads } from './signalHeads.js'
+import { offRoad } from './walkPlan.js'
 import { roomForTree } from './treeSites.js'
+import { paintPond, pondColorGLSL, pondGLSL, pondNormalGLSL, pondRoughnessGLSL } from './pondWater.js'
+import { paveScraps } from './scraps.js'
+import { felledStage, felling } from './felledTrees.js'
+import { breakables, furniture as breaking, piecesOf } from './breakables.js'
+import { ground as floorAt } from './terrain.js'
+import { taps } from './invitations.js'
 import { intoGrass, verges } from './verges.js'
 import { signalPosts, walkSignals } from './walkSignals.js'
 import { fallenLeaves } from './fallenLeaves.js'
@@ -127,7 +134,7 @@ import { squareWater } from './squareWater.js'
 import { abovyan } from './abovyan.js'
 import { facades, centre, plazaPoint, abovyanHeights } from './republicPlan.js'
 import * as T from 'three'
-import { scene, textures, mat, models, trees, mesh, phone, std, label, paint, camera, V, vegetation as planted } from './engine.js'
+import { placed, sets, scene, textures, mat, models, trees, mesh, phone, std, label, paint, camera, V, vegetation as planted } from './engine.js'
 import { lanterns } from './oldStreet.js'
 import { groundDetail } from './groundDetail.js'
 import { grassCells } from './turf.js'
@@ -292,9 +299,7 @@ function pavement(i, j, items, condition, remote = false, maskOnly = false) {
     }
     for (const f of items)
       if (f.type === 'park' && f.w === 2) {
-        trace(c, f.pts, true)
-        c.fillStyle = '#4397a4'
-        c.fill()
+        paintPond(c, f.pts, trace)
       }
     railPaving(c, x + size / 2, z + size / 2, size * 0.71 + 42)
     for (const plot of plots) {
@@ -637,6 +642,21 @@ function pavement(i, j, items, condition, remote = false, maskOnly = false) {
       [0.2, '#383b41'],
       [0, '#686b72'],
     ]) {
+      // Street trees stand in grass where the pavement is wide enough for it.
+      // Between the walk by the kerb and the kerb itself, so that no paving
+      // or grass ever lies on another road.
+      if (offset === 0.53)
+        for (const [part, color] of [['paving', '#beb7ad'], ['lawns', '#709947']]) {
+          if (part === 'lawns' && !remote) paveScraps(c, x - border, z - border, size + 2 * border, '#beb7ad')
+          c.fillStyle = color
+          for (const f of items) if (f.type === 'road')
+            for (const pts of verges(streets, f)[part]) {
+              const [u, v] = plazaPoint(pts[0]), [cross, along] = avenueCoords(pts[0])
+              if ((Math.abs(u) < 119 && Math.abs(v) < 85) || (Math.abs(cross) < 20 && along > -20 && along < 570)) continue
+              trace(c, pts, true)
+              c.fill()
+            }
+        }
       for (const f of items)
         if (f.type === 'road' && !(f.w < 5 && yardLane(f.pts))) {
           trace(c, f.pts)
@@ -649,18 +669,6 @@ function pavement(i, j, items, condition, remote = false, maskOnly = false) {
             c.strokeStyle = offset === 0.2 ? '#73675b' : offset === 0.53 ? '#a59986' : '#b2a392'
           c.stroke()
         }
-    }
-    // Street trees stand in grass where the pavement is wide enough for it.
-    for (const [part, color] of [['paving', '#beb7ad'], ['grass', '#709947']]) {
-      c.fillStyle = color
-      for (const f of items)
-        if (f.type === 'road')
-          for (const pts of verges(streets, f)[part]) {
-            const [u, v] = plazaPoint(pts[0]), [cross, along] = avenueCoords(pts[0])
-            if ((Math.abs(u) < 119 && Math.abs(v) < 85) || (Math.abs(cross) < 20 && along > -20 && along < 570)) continue
-            trace(c, pts, true)
-            c.fill()
-          }
     }
     paintAsphaltRepairs(c, repairs, x - border, z - border, size + 2 * border)
     paintPushkinCourt(c, x + size / 2, z + size / 2, size / 2 + border)
@@ -843,6 +851,7 @@ function pavement(i, j, items, condition, remote = false, maskOnly = false) {
     s.uniforms.dusk = evening
     s.uniforms.winter = winter
     s.uniforms.treeActive = treeActive
+    s.uniforms.pondTime = breeze
     bindCover(s, east, south)
     bindLamps(s)
     for (const key of ['asphalt_02', 'concrete_pavement_02', 'leafy_grass', 'grass_ground', 'leafy_grass_n', 'grass_ground_n'])
@@ -858,6 +867,7 @@ function pavement(i, j, items, condition, remote = false, maskOnly = false) {
       coverGLSL +
       meadowGLSL +
       groundPixelGLSL +
+      pondGLSL +
       lightFieldGLSL +
       'uniform float dusk, winter, treeActive; varying vec2 streetUV; uniform sampler2D asphalt_02,concrete_pavement_02,leafy_grass,grass_ground,leafy_grass_n,grass_ground_n;\n' +
       s.fragmentShader.replace(
@@ -873,11 +883,12 @@ function pavement(i, j, items, condition, remote = false, maskOnly = false) {
       #endif
       vec3 detail=texture2D(concrete_pavement_02,vNormalMapUv).rgb*2.72;
       ${surfaceGLSL}
+      ${pondColorGLSL}
       vec2 local=streetUV-vec2(-6207.,3815.);
       vec2 plaza=vec2(dot(local,vec2(.708,.706)),dot(local,vec2(-.706,.708)));
       if(winter>0.){
         // Parks collect the most snow. Keep road paint and the oval's mosaic legible.
-        float turf=step(max(base.r*1.25,base.b),base.g);
+        float turf=step(max(base.r*1.25,base.b),base.g)*(1.-pond);
         float paving=smoothstep(.14,.36,base.r)*(1.-step(base.r,base.b));
         float snow=max(turf*.91,paving*.46)*clamp(.66+.45*detail.r,.43,1.);
         vec3 ice=vec3(.72,.83,.96)*clamp(.67+.38*detail.g,.56,1.18);
@@ -898,7 +909,8 @@ function pavement(i, j, items, condition, remote = false, maskOnly = false) {
       }
     `,
       )
-    s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_maps>', surfaceNormalsGLSL)
+    s.fragmentShader = s.fragmentShader.replace('#include <normal_fragment_maps>', surfaceNormalsGLSL + pondNormalGLSL)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n' + pondRoughnessGLSL)
   }
   const byCourt =
     Math.abs(x + size / 2 - court.origin.x) < size / 2 + 46 &&
@@ -1829,11 +1841,15 @@ function treesAndLights(i, j, group, poles) {
     if (spot && owns(...spot) && !poles.some((q) => Math.hypot(q.x - spot[0], q.z - spot[1]) < 1.2) &&
       !treesHere.some((q) => q !== tree && Math.hypot(q[0] - spot[0], q[1] - spot[1]) < 3.4)) [tree[0], tree[1]] = spot
   }
-  for (let k = treesHere.length - 1; k >= 0; k--)
-    if (roomForTree(streets, treesHere[k][0], treesHere[k][1])) treesHere.splice(k, 1)
+  // No tree on the road or through another tree. The mapped ones come first.
+  for (let k = treesHere.length - 1; k >= 0; k--) {
+    const [x, z] = treesHere[k]
+    if (roomForTree(streets, x, z) || treesHere.some((q, n) => n < k && Math.hypot(q[0] - x, q[1] - z) < 2.4)) treesHere.splice(k, 1)
+  }
   riverTrees(group, treesHere, random)
   sarmenKerb(lamps, poles, owns)
   eminKerb(lamps, owns)
+  group.userData.things = []
   signalHeads(group, lamps, owns)
   signalPosts(lamps, owns)
   // Last, so that trees, poles, doors and crossings keep their room.
@@ -1846,7 +1862,8 @@ function treesAndLights(i, j, group, poles) {
       reserve(x - east, z - south) || onSteps(x, z) || inCourt({ x, z }) || neighbourCourt({ x, z }) ||
       (Math.abs(cross) < 15 && along > 0 && along < 549) || (Math.abs(u) < 121 && v < 77 && v > -151)
   })
-  boxes(group, lamps)
+  const furnishing = boxes(group, lamps)
+  if (furnishing) group.userData.things.push(furnishing)
   const heads = lampHeads(lamps, elevation)
   for (const b of items) if (b.curb?.lit) {
     const { x, z } = b.curb.site.origin
@@ -1872,7 +1889,7 @@ function treePool() {
   const t = new T.Object3D(),
     tmp = new T.Matrix4()
   const replaced = new Set()
-  return (points) => {
+  const plant = (points) => {
     for (const card of replaced) showTreeCard(card, true)
     replaced.clear()
     for (const { type, height, parts, cells, pool, limit } of species) {
@@ -1915,6 +1932,7 @@ function treePool() {
       for (; k < pool.length; k++) for (const m of pool[k]) m.visible = false
     }
   }
+  return Object.assign(plant, { species: (kind) => species[kind] })
 }
 // The climb opens up a much longer sight line than a street corner. Use
 // untrimmed, mapped buildings and a coarse canopy past the detailed tiles.
@@ -2065,7 +2083,80 @@ export async function centreWorld(pace) {
   let lastSmooth = smoothGraphics,
     lastX = Infinity,
     lastZ = Infinity,
-    rested = 0
+    rested = 0,
+    felledAt = 0
+  const fallen = felledStage(scene, pool.species, elevation, random)
+  felling.watch(tiles, showTreeCard)
+  // A bench or a bin among the walls of a hand-made place, not a wall.
+  const smallSite = (s) => s.w < 1.8 && s.d < 1.8 && !s.deck && !s.ledge && !s.carsOnly
+  const sphere = new T.Sphere(), box3 = new T.Box3()
+  // Shapes of their own in those places: statues, plaques, whoever sits there.
+  function fixedAt(q) {
+    let found = false
+    for (const o of sets) {
+      if (found || Math.hypot(o.position.x - q.x, o.position.z - q.z) > 420) continue
+      o.traverse((m) => {
+        if (found || !m.isMesh || m.isInstancedMesh) return
+        if (!m.geometry.boundingBox) m.geometry.computeBoundingBox()
+        m.updateWorldMatrix(true, false)
+        box3.copy(m.geometry.boundingBox).applyMatrix4(m.matrixWorld)
+        found = box3.max.x - box3.min.x < 7 && box3.max.z - box3.min.z < 7 && box3.max.y - box3.min.y > 0.05 &&
+          q.x > box3.min.x - 0.2 && q.x < box3.max.x + 0.2 && q.z > box3.min.z - 0.2 && q.z < box3.max.z + 0.2 &&
+          box3.min.y < floorAt(q.x, q.z) + q.high + 0.4
+      })
+    }
+    return found
+  }
+  breaking.current = breakables({
+    size,
+    floor: (x, z) => floorAt(x, z),
+    wall: (x, z, r) => streets.solid(x, z, 0, smallSite) || !!streets.contact(x, z, r, 0, smallSite),
+    small: smallSite,
+    own: (q) => [...new Set(q.pieces.flatMap((p) => streets.sitesAt(p.x, p.z)))].filter(smallSite),
+    // Stone crosses and memorials are not for breaking, and nothing heavy may
+    // stand in the way on the asphalt itself.
+    skip: (q) => q.kind === 'heavy' && !offRoad(streets, q, 0.2),
+    tile(i, j) {
+      const slot = tiles.get(i * 2000 + j)
+      return slot && { key: slot, fixed: (q) => fixedAt(q), pieces: () => {
+        const inside = (x, z) => Math.floor(x / size) === i && Math.floor(z / size) === j
+        const list = (slot.group.userData.things ?? []).flatMap((m) => [...piecesOf(m, floorAt)])
+        const x = (i + 0.5) * size, z = (j + 0.5) * size
+        for (const m of placed) {
+          const b = m.boundingSphere
+          if (b && Math.hypot(b.center.x - x, b.center.z - z) < b.radius + size * 0.71) list.push(...piecesOf(m, floorAt, inside))
+        }
+        for (const o of sets) if (Math.hypot(o.position.x - x, o.position.z - z) < 420)
+          o.traverse((m) => {
+            if (!m.isInstancedMesh || !m.count || !/^(Box|Cylinder|Sphere|Icosahedron|Plane)/.test(m.geometry.type)) return
+            if (!m.boundingSphere) m.computeBoundingSphere()
+            m.updateWorldMatrix(true, false)
+            const b = sphere.copy(m.boundingSphere).applyMatrix4(m.matrixWorld)
+            if (Math.hypot(b.center.x - x, b.center.z - z) < b.radius + size * 0.71) list.push(...piecesOf(m, floorAt, inside))
+          })
+        for (const q of taps) if (inside(q.x, q.z)) list.push({ x: q.x, z: q.z, low: 0, high: 0.9, w: 0.26, d: 0.26, cos: 1, sin: 0, volume: 1, ref: null })
+        return list
+      } }
+    },
+    // The light of a lamp goes out with it, and so do glass and signs.
+    changed(q, down) {
+      const slot = tiles.get(Math.floor(q.x / size) * 2000 + Math.floor(q.z / size))
+      if (!slot) return
+      if (down) {
+        const near = (x, z, r) => Math.hypot(x - q.x, z - q.z) < r
+        q.dark = [slot.heads.filter(([x, , z]) => q.high > 3.8 && near(x, z, 1.7)), slot.lamps.filter((l) => q.high > 3.8 && near(l.x, l.z, 0.9))]
+        q.sheets = slot.group.children.filter((o) => o.isMesh && !o.isInstancedMesh && o.geometry.type === 'PlaneGeometry' &&
+          o !== slot.ground && o.geometry.parameters.width < 6 && near(o.position.x, o.position.z, q.wide / 2 + 0.3))
+        slot.heads = slot.heads.filter((h) => !q.dark[0].includes(h))
+        slot.lamps = slot.lamps.filter((l) => !q.dark[1].includes(l))
+      } else {
+        slot.heads.push(...q.dark[0])
+        slot.lamps.push(...q.dark[1])
+      }
+      for (const o of q.sheets) o.visible = !down
+      if (q.dark[0].length || q.dark[1].length) lightsChanged()
+    },
+  })
   // Tiles whose roofs came with the game, and tiles that could not wait for theirs.
   const roofsHere = (m) =>
     atTheStart((m.i + 0.5) * size - east, (m.j + 0.5) * size - south, size * Math.SQRT1_2)
@@ -2093,11 +2184,13 @@ export async function centreWorld(pace) {
     retail(i, j, group)
     const lamps = []
     const { wood, heads } = treesAndLights(i, j, group, lamps)
+    felling.adopt(wood)
     lightsChanged()
     scene.add(group)
     tiles.set(i * 2000 + j, { i, j, group, wood, ground, lamps, heads, remote })
   }
   function dispose(slot) {
+    breaking.current.forget(slot.i, slot.j)
     lightsChanged()
     scene.remove(slot.group)
     for (const obj of slot.group.children) {
@@ -2222,7 +2315,12 @@ export async function centreWorld(pace) {
     birds(p, t, smoothGraphics)
     gutters(p)
     updateLights(p, tiles, halos)
-    if (Math.hypot(lastX - p.x, lastZ - p.z) < 7 && !missing.length && smoothGraphics === lastSmooth) return
+    const passed = Math.max(0, Math.min(0.1, t - felledAt))
+    felling.tick(passed, p)
+    felledAt = t
+    fallen()
+    breaking.current.tick(passed, p)
+    if (!felling.changed && Math.hypot(lastX - p.x, lastZ - p.z) < 7 && !missing.length && smoothGraphics === lastSmooth) return
     lastSmooth = smoothGraphics
     const treeRange = smoothGraphics ? 53 : 85
     const nearby = []
@@ -2249,12 +2347,13 @@ export async function centreWorld(pace) {
       if (r < 214)
         for (const t of slot.wood) {
           const d = Math.hypot(t[0] - p.x, t[1] - p.z)
-          if (d < treeRange) nearby.push([...t, d, t.card])
+          if (d < treeRange && !t.felled) nearby.push([...t, d, t.card])
         }
     }
     nearby.sort((a, b) => a[4] - b[4])
     selectPlaneDetail(nearby)
     pool(nearby)
+    felling.hide()
     lastX = p.x
     lastZ = p.z
   }

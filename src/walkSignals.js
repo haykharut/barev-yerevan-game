@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { furniture } from './breakables.js'
 import { elevation } from './elevation.js'
 import { paint } from './engine.js'
 import { crossingsOf, faceValues } from './walkPlan.js'
@@ -147,7 +148,7 @@ const fragmentShader = `
   }`
 
 export function walkSignals(scene) {
-  let mesh, all, lastX = Infinity, lastZ = Infinity
+  let mesh, all, lastX = Infinity, lastZ = Infinity, seen = 0
   const clock = { value: 0 }
   function build() {
     all = []
@@ -171,11 +172,13 @@ export function walkSignals(scene) {
     }
     if (!mesh) build()
     clock.value = streets.signals.time % 240
-    if (Math.hypot(p.x - lastX, p.z - lastZ) < 8) return
+    const broken = furniture.current, version = broken?.version ?? 0
+    if (version === seen && Math.hypot(p.x - lastX, p.z - lastZ) < 8) return
+    seen = version
     lastX = p.x
     lastZ = p.z
     let n = 0
-    const near = all.filter(([, q]) => Math.abs(q.x - p.x) < reach && Math.abs(q.z - p.z) < reach)
+    const near = all.filter(([, q]) => Math.abs(q.x - p.x) < reach && Math.abs(q.z - p.z) < reach && !broken?.gone(q.x, q.z))
       .sort(([, a], [, b]) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))
     for (const [c, { x, z, fx, fz }] of near.slice(0, most)) {
       t.position.set(x + fx * 0.207, elevation(x, z) + 2.72, z + fz * 0.207)

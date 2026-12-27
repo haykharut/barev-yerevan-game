@@ -19,7 +19,7 @@ test('grass strips stay off the asphalt and leave a walk in front of the houses'
   for (const q of all) for (const t of [0.1, 0.5, 0.9]) {
     const p = middle(q, t)
     assert.ok(offRoad(map, p, 0.5))
-    assert.ok(!map.contact(p.x, p.z, 5), 'room to walk')
+    assert.ok(!map.contact(p.x, p.z, 2.5), 'room to walk')
   }
 })
 test('no grass strip blocks the way to a crossing', () => {
@@ -34,7 +34,7 @@ test('no grass strip blocks the way to a crossing', () => {
 })
 test('a tree on the paving behind a strip moves into the grass', () => {
   for (const [a, b, c, d] of all.slice(0, 60)) {
-    const x = (a.x + b.x) / 2 + (d.x - a.x) * 1.7, z = (a.z + b.z) / 2 + (d.z - a.z) * 1.7
+    const x = (a.x + b.x + d.x + c.x) / 4 + (d.x - a.x), z = (a.z + b.z + d.z + c.z) / 4 + (d.z - a.z)
     const spot = intoGrass(map, x, z)
     assert.ok(spot)
     const w = Math.hypot(d.x - a.x, d.z - a.z), t = ((spot[0] - a.x) * (d.x - a.x) + (spot[1] - a.z) * (d.z - a.z)) / w

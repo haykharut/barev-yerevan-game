@@ -51,6 +51,7 @@ import {
   solid,
   obstacles,
   withSeed,
+  sets,
 } from './engine.js'
 import { Stone, masonry } from './stonework.js'
 
@@ -83,6 +84,7 @@ function build(site, name, draw, datum) {
   if (phone && !loose && Math.hypot(x - arrivalPoint.x, z - arrivalPoint.z) > atHand) whenNear(o, fill)
   else fill()
   scene.add(o)
+  sets.push(o)
   return o
 }
 
