@@ -54,6 +54,7 @@ import { roomForTree } from './treeSites.js'
 import { intoGrass, verges } from './verges.js'
 import { signalPosts, walkSignals } from './walkSignals.js'
 import { fallenLeaves } from './fallenLeaves.js'
+import { canopy } from './cityEars.js'
 import { pigeons } from './pigeons.js'
 import { litterBins } from './litterBins.js'
 import { drains } from './drains.js'
@@ -2059,6 +2060,7 @@ export async function centreWorld(pace) {
     leaves = fallenLeaves(scene, tiles),
     birds = pigeons(scene, tiles),
     gutters = drains(scene, streets)
+  canopy.tiles = tiles
   let firstSquare = !params.get('start')
   let lastSmooth = smoothGraphics,
     lastX = Infinity,

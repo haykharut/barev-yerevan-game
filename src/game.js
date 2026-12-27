@@ -169,6 +169,7 @@ import { winter, updateSeason } from './season.js'
 import { seasonControls } from './seasonControls.js'
 import { snowfall } from './snowfall.js'
 import { stir } from './stir.js'
+import { cityEars } from './cityEars.js'
 import { parkingGuy } from './parkingGuy.js'
 import { toyCars } from './toyCars.js'
 import { live } from './liveStations.js'
@@ -262,6 +263,8 @@ import {
   stopVenue,
   audioOn,
   toggleAudio,
+  citySoundMode,
+  cycleCitySound,
   songs,
   carRadio,
   selectTrack,
@@ -458,6 +461,7 @@ export function game(world, home) {
   const streetCrews = streetCameras(scene,streets)
   const boardYard = yardNardi(scene)
   const fountainField = streetSprings()
+  const ears = cityEars(cars)
   const book = stampBook()
   const records = scoreBook()
   const keepScore = records.record
@@ -1536,7 +1540,7 @@ export function game(world, home) {
           (free ? '' : '<button data-act="free">Free roam</button>') +
           '<button data-act="graphics" title="Auto adjusts resolution and distant detail under load. Smooth reduces shadows and distant detail sooner. Sharp keeps full resolution.">Graphics · ' +
           quality.mode +
-          '</button><button data-act="full">Full screen</button><button data-act="again">' +
+          '</button><button data-act="city-sound"></button><button data-act="full">Full screen</button><button data-act="again">' +
           (!free || stage === 7 ? 'Replay story' : 'Cascade story') + '</button>') +
       '</div></article>'
     // A phone keeps the time of day and the sound here, off the main screen.
@@ -1544,6 +1548,7 @@ export function game(world, home) {
       for (const [act, text] of [
         ['time', 'Time · ' + daylight.names[daylight.index]],
         ['sound', 'Sound · ' + (audioOn() ? 'On' : 'Off')],
+        ['city-sound', 'City sounds · ' + citySoundMode()],
       ]) {
         const button = links.querySelector(`[data-act="${act}"]`)
         if (button) button.textContent = text
@@ -1560,6 +1565,10 @@ export function game(world, home) {
         }
         if (a === 'sound') {
           el('sound').innerHTML = icon(toggleAudio() ? 'audio' : 'mute')
+          return labels()
+        }
+        if (a === 'city-sound') {
+          cycleCitySound()
           return labels()
         }
         if (['map', 'radio', 'missions'].includes(a)) return showScene(a)
@@ -4624,6 +4633,10 @@ export function game(world, home) {
     festival.update(dt, p, heading)
     contacts.jolt()
     messageTick(dt)
+    ears(dt, p, camera, {
+      driving, car, talking: !!speaker || !!listening,
+      inside: !!(roomShot || inside(p) || shopping() || diningCoords(p) || inHall(p) || inLobby(p)),
+    })
     streetCrews.avoidCamera(p,camera)
     const hidden = marketSight(camera.position)
     for (const v of garage) v.group.visible = dist(p, v.pos) < 125 && (v === car || !hidden?.(v.pos, 2.89))

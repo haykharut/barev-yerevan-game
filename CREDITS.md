@@ -213,6 +213,7 @@ The buildings and interiors are original game geometry. Street and landscape ref
 - Meshoptimizer © 2016–2024 Arseny Kapoulkine, [MIT](https://github.com/zeux/meshoptimizer/blob/master/LICENSE.md). Basis Universal by Binomial, [Apache 2.0](https://github.com/BinomialLLC/basis_universal/blob/master/LICENSE).
 - Inter, Barlow Condensed, Noto Sans Armenian and Yellowtail via Fontsource, SIL Open Font License.
 - Web Audio generates footsteps, ambience, impacts and arcade sounds.
+- City sounds (street, birds, water and passing cars) are recordings by Joseph Sardin from [BigSoundBank](https://bigsoundbank.com), numbers 913, 1081, 2986, 2987, 2992, 2996 and 3576, released under CC0. They were cut, looped and softened for the game.
 
 ## Yerevan FM
 
