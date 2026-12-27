@@ -51,6 +51,7 @@ import { trimStone } from './trimStone.js'
 import { teryanPaving } from './teryanPlan.js'
 import { signalHeads } from './signalHeads.js'
 import { roomForTree } from './treeSites.js'
+import { intoGrass, verges } from './verges.js'
 import { signalPosts, walkSignals } from './walkSignals.js'
 import { fallenLeaves } from './fallenLeaves.js'
 import { pigeons } from './pigeons.js'
@@ -647,6 +648,18 @@ function pavement(i, j, items, condition, remote = false, maskOnly = false) {
             c.strokeStyle = offset === 0.2 ? '#73675b' : offset === 0.53 ? '#a59986' : '#b2a392'
           c.stroke()
         }
+    }
+    // Street trees stand in grass where the pavement is wide enough for it.
+    for (const [part, color] of [['paving', '#beb7ad'], ['grass', '#709947']]) {
+      c.fillStyle = color
+      for (const f of items)
+        if (f.type === 'road')
+          for (const pts of verges(streets, f)[part]) {
+            const [u, v] = plazaPoint(pts[0]), [cross, along] = avenueCoords(pts[0])
+            if ((Math.abs(u) < 119 && Math.abs(v) < 85) || (Math.abs(cross) < 20 && along > -20 && along < 570)) continue
+            trace(c, pts, true)
+            c.fill()
+          }
     }
     paintAsphaltRepairs(c, repairs, x - border, z - border, size + 2 * border)
     paintPushkinCourt(c, x + size / 2, z + size / 2, size / 2 + border)
@@ -1811,6 +1824,11 @@ function treesAndLights(i, j, group, poles) {
     boxes(group, stone, false, mat.wall)
   }
   firdusDetail(lamps, treesHere, poles, owns)
+  for (const tree of treesHere) {
+    const spot = intoGrass(streets, tree[0], tree[1])
+    if (spot && owns(...spot) && !poles.some((q) => Math.hypot(q.x - spot[0], q.z - spot[1]) < 1.2) &&
+      !treesHere.some((q) => q !== tree && Math.hypot(q[0] - spot[0], q[1] - spot[1]) < 3.4)) [tree[0], tree[1]] = spot
+  }
   for (let k = treesHere.length - 1; k >= 0; k--)
     if (roomForTree(streets, treesHere[k][0], treesHere[k][1])) treesHere.splice(k, 1)
   riverTrees(group, treesHere, random)
