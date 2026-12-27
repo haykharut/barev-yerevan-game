@@ -58,6 +58,7 @@ import { east, south, inCentre, streets } from './streets.js'
 import { drenched, splashed } from './splashed.js'
 import { resident, residentWhenSeen } from './residents.js'
 import { chassis } from './dynamics.js'
+import { unwear, wear } from './dents.js'
 import * as T from 'three'
 import { firstLocal, localCar, yerevanMix } from './yerevanMix.js'
 import { paint, models, mat, scene, mesh, std, V, PI, closeAutos, damp, rnd, pick, phone, warmUp } from './engine.js'
@@ -788,6 +789,7 @@ export function vehicle(i, x, z, angle, paintColor, cab = false, service = null)
     rigs.add(() => {
       if (coming || (group.visible && detail.parent === obj)) return false
       detail.removeFromParent()
+      unwear(detail)
       for (const m of privateMaterials) {
         m.dispose()
         for (const bulbs of [headlamps, brake]) {
@@ -810,6 +812,7 @@ export function vehicle(i, x, z, angle, paintColor, cab = false, service = null)
   const local = localCar(i)
   const name = ['electric GT', 'sedan', 'hatchback', 'electric GT', 'SUV', 'SUV', 'electric GT'][i] ?? local.name
   const roof = [1.405, 1.51, 1.48, 1.405, 1.78, 1.78, 1.405][i] ?? local.roof
+  const tall = Math.min(1.6, Math.max(0.9, 1 + ((service?.roof ?? roof) - 1.48) * 1.35))
   return {
     obj,
     group,
@@ -824,7 +827,7 @@ export function vehicle(i, x, z, angle, paintColor, cab = false, service = null)
     roof: service?.roof ?? roof,
     shadow,
     axles,
-    body: chassis(),
+    body: chassis(tall),
     mass: service ? service.mass : local ? local.mass : name === 'SUV' ? 2070 : name === 'hatchback' ? 1290 : 1680,
     wheels,
     pos: group.position,
@@ -865,6 +868,8 @@ export function vehicle(i, x, z, angle, paintColor, cab = false, service = null)
       // Detach hidden hierarchies so Three doesn't walk their matrices.
       obj.clear().add(next)
       if(marked)obj.add(marked)
+      // Repaired cars and damaged ones both catch up when they are drawn again.
+      this.dents ? wear(next, this.dents) : unwear(next)
       this.lights(lit, this.braking)
     },
     beacon(on, time) {

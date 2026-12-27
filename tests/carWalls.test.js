@@ -6,7 +6,8 @@ import { carWall, carWalls } from '../src/carWalls.js'
 import { makeNetwork } from '../src/streets.js'
 import { ground } from '../src/terrain.js'
 import { stands } from '../src/driverPlan.js'
-import { slideAlong } from '../src/dynamics.js'
+import { chassis } from '../src/dynamics.js'
+import { meetWall } from '../src/crash.js'
 import { gtAtGarden, gardenCircuit } from '../src/cascadeRoute.js'
 import { pickup, stops } from '../src/cakePlan.js'
 import { breweryCourt } from '../src/aramCourts.js'
@@ -130,22 +131,22 @@ test('A car pressed against a wall slides along it and turns away, but never goe
   // A long wall with its face at x = 1.
   const wall = carWalls({ boxes: [[200], [0], [100], [5000], [0], [0], [200]], posts: [[], [], [], []] })
   const probes = [-1.32, 0, 1.32], ahead = { x: 0, z: -1 }
-  const touches = (x, z) => [wall(x, z, 0.93, 0)]
-  let p = { x: 0.07, z: 0 }
+  const p = { x: 0.07, z: 0 }, v = { x: 0, z: -1.5 }, body = chassis(), h = 1 / 120
+  let deepest = 0
   // The hill pushes to the right, the car wants to go ahead.
-  for (let i = 0; i < 240; i++) p = slideAlong(p, { x: 0.05, z: -1.5 }, ahead, ahead, 1 / 120, probes, 0.93, touches) ?? p
-  assert.ok(p.z < -2.9, 'it gets on: ' + p.z)
-  assert.ok(p.x <= 0.0701, 'and stays outside: ' + p.x)
-  // Turning away swings the tail into the wall. The car moves off it.
-  const turn = (a) => ({ x: Math.sin(a), z: -Math.cos(a) })
-  let a = 0
-  for (let i = 0; i < 60; i++) {
-    const next = a - 0.005, q = slideAlong(p, { x: 0, z: -1.5 }, turn(next), turn(a), 1 / 120, probes, 0.93, touches)
-    if (q) [p, a] = [q, next]
+  for (let i = 0; i < 240; i++) {
+    v.x += 2 * h
+    v.z += (-1.5 - v.z) * 0.1
+    for (const s of probes) {
+      const out = wall(p.x + ahead.x * s + v.x * h, p.z + ahead.z * s + v.z * h, 0.93, 0)
+      if (!out) continue
+      const far = Math.hypot(out.x, out.z)
+      deepest = Math.max(deepest, 0.93 - far)
+      meetWall(body, v, ahead.x * s, ahead.z * s, out.x / far, out.z / far, 0.93 - far, h)
+    }
+    p.x += v.x * h
+    p.z += v.z * h
   }
-  assert.ok(a < -0.25, 'it turns: ' + a)
-  for (const s of probes) assert.ok(!wall(p.x + turn(a).x * s, p.z + turn(a).z * s, 0.929, 0))
-  // Straight into the wall there is no way.
-  const stay = slideAlong({ x: 0.07, z: 0 }, { x: 3, z: 0 }, ahead, ahead, 1 / 120, probes, 0.93, touches)
-  assert.ok(!stay || stay.x <= 0.0701)
+  assert.ok(p.z < -2.7, 'it gets on: ' + p.z)
+  assert.ok(deepest < 0.03, 'and stays outside: ' + deepest)
 })

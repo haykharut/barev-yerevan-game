@@ -9,7 +9,9 @@ import { carWall } from './carWalls.js'
 import * as T from 'three'
 import { camera, obstacles, V, PI, clamp, damp, scene, flat, mesh, std } from './engine.js'
 import { ground, tyreSurface } from './terrain.js'
-import { propel, stepCount, suspension, slideAlong } from './dynamics.js'
+import { propel, stepCount, suspension } from './dynamics.js'
+import { crumple, meetCar, meetWall, weight } from './crash.js'
+import { dent, mend } from './dents.js'
 import { dist, delta } from './actors.js'
 import { waterFX, blaster } from './waterKit.js'
 import { actionSound, impact, splashSound } from './sound.js'
@@ -170,17 +172,20 @@ export function interactions(people, garage, fleet, onNote, onCoals, onDuck, onS
     )
       return y
   }
-  function shove(car, dir, strength) {
-    const line = fleet.find((entry) => entry.car === car)
-    // A struck driver stops where the body settles. Pulling it immediately
-    // back to the lane can drag it straight through the player's vehicle.
-    if (line?.central) {
-      line.stopped = true
-      line.rolling = 0
+  // Another car pushed it. It keeps what it got until it stands still again.
+  function shove(car, { velocity, yawRate }) {
+    if (!car.hit) {
+      const line = fleet.find((entry) => entry.car === car)
+      // A struck driver stops where the body settles. Pulling it immediately
+      // back to the lane can drag it straight through the player's vehicle.
+      if (line?.central) {
+        line.stopped = true
+        line.rolling = 0
+      }
+      car.hit = { time: 0, yaw: car.group.rotation.y, line, v: velocity, spin: 0 }
     }
-    const yaw = car.hit?.yaw ?? car.group.rotation.y
-    const v = dir.clone().setY(0).normalize().multiplyScalar(strength)
-    car.hit = { time: 0, yaw, line, v, spin: (Math.random() < 0.5 ? -1 : 1) * strength * 0.18 }
+    car.hit.time = 0
+    car.hit.spin = clamp(-yawRate, -5, 5)
   }
   function coast(car, dt) {
     const { hit: h, pos: p } = car
@@ -202,7 +207,9 @@ export function interactions(people, garage, fleet, onNote, onCoals, onDuck, onS
       p.z = z
       car.group.rotation.y += h.spin * dt
     } else h.v.multiplyScalar(-0.18)
-    h.v.multiplyScalar(Math.exp(-dt * 2.5))
+    // Tyres roll on easily and slide sideways badly.
+    const ahead = h.v.dot(dir), aside = h.v.clone().addScaledVector(dir, -ahead)
+    h.v.copy(dir).multiplyScalar(ahead * Math.exp(-dt * 1.7)).addScaledVector(aside, Math.exp(-dt * 3.6))
     h.spin *= Math.exp(-dt * 2.7)
     car.update(dt, h.v.length(), 0, true)
     const steps = stepCount(dt)
@@ -404,29 +411,6 @@ export function interactions(people, garage, fleet, onNote, onCoals, onDuck, onS
     })
   }
 
-  function along(car, velocity, dir, before, h, free) {
-    const p = car.pos,
-      pitch = Math.sin(car.group.rotation.x)
-    const next = slideAlong(p, velocity, dir, before, h, probes, radius, (x, z, s) => [
-      streets.contact(x, z, radius, p.y - pitch * s),
-      !free && carWall(x, z, radius, p.y - pitch * s, p.x + before.x * s, p.z + before.z * s),
-    ])
-    if (!next || probes.some((s) => !onMap(next.x + dir.x * s, next.z + dir.z * s, radius))) return false
-    // Not into another car.
-    for (const s of probes) {
-      const y = p.y - pitch * s
-      const from = V(p.x + before.x * s, y + 0.59, p.z + before.z * s),
-        at = V(next.x + dir.x * s, y + 0.59, next.z + dir.z * s)
-      for (const v of cars) {
-        if (v === car || dist(v.pos, at) > 3.32 || Math.abs(y - v.pos.y) > 1.65) continue
-        const gap = dist(at, closest(v, at))
-        if (gap < 1.86 && gap < dist(from, closest(v, from))) return false
-      }
-    }
-    p.x = next.x
-    p.z = next.z
-    return true
-  }
   // A car that came down from a jump among steps or posts would be held from all sides.
   // It is free until it is off them.
   function landedAmong(car, before, pitch) {
@@ -441,7 +425,7 @@ export function interactions(people, garage, fleet, onNote, onCoals, onDuck, onS
     return b.among
   }
   // Whoever stands in front of a car at this place falls.
-  function knockDown(X, Y, Z, motion, force, velocity) {
+  function knockDown(car, s, X, Y, Z, motion, force, velocity) {
     const at = V(X, Y + 0.59, Z)
     for (const actor of people) {
       if (actor.inactive) continue
@@ -455,12 +439,63 @@ export function interactions(people, garage, fleet, onNote, onCoals, onDuck, onS
       )
         continue
       impacts++
-      knockPerson(actor, shoved(X, Z, q, motion), force)
+      knockPerson(actor, shoved(X, Z, q, motion), force, bumper(car, velocity))
       impact()
-      shake = Math.max(shake, 0.045)
-      velocity.multiplyScalar(0.94)
+      // A person weighs something: the nose dips, the car slows down and pulls to that side.
+      const lost = weight(force), b = car.body, way = carDir(car)
+      const aside = clamp((q.x - X) * -way.z + (q.z - Z) * way.x, -0.9, 0.9)
+      velocity.multiplyScalar(1 - lost / Math.max(force, 0.1))
+      b.pitchRate += Math.sign(s || 1) * clamp(lost * 0.4, 0, 0.7)
+      b.rollRate -= aside * lost * 0.3
+      b.yawRate += aside * lost * 0.12
+      shake = Math.max(shake, clamp(0.03 + lost * 0.035, 0, 0.1))
+      if (force > 5) {
+        actionSound('crash', clamp(force / 60, 0.1, 0.32))
+        const [ahead, side] = local(car, q.x, q.z)
+        if (Math.abs(ahead) > 1.5) dent(car, { x: 0, z: Math.sign(ahead), at: side, wide: 0.42, y: 0.72, deep: clamp((force - 4) * 0.008, 0.02, 0.12) })
+      }
     }
   }
+
+  // Metres ahead of the middle of a car and to its left, for a point in the world.
+  const local = (v, x, z) => {
+    const a = v.group.rotation.y, X = x - v.pos.x, Z = z - v.pos.z
+    return [X * Math.sin(a) + Z * Math.cos(a), X * Math.cos(a) - Z * Math.sin(a)]
+  }
+  // The car as somebody who was just hit by it feels it.
+  function bumper(v, velocity) {
+    const half = v.half ?? 2.24, wide = v.girth ? 1.25 : 0.88
+    return (q, r) => {
+      if (Math.abs(q.x - v.pos.x) > half + 1 || Math.abs(q.z - v.pos.z) > half + 1) return null
+      const [ahead, side] = local(v, q.x, q.z)
+      const nose = half - v.body.crushed[0] + r - ahead, tail = half - v.body.crushed[1] + r + ahead, flank = wide + r - Math.abs(side)
+      if (nose <= 0 || tail <= 0 || flank <= 0) return null
+      const up = carDeck(v, q.x, q.z, r) + r - q.y
+      if (!(up > 0)) return null
+      const a = v.group.rotation.y, sin = Math.sin(a), cos = Math.cos(a), left = side < 0 ? -1 : 1
+      const least = Math.min(nose, tail, flank)
+      const [x, z] = least === flank ? [cos * left * flank, -sin * left * flank]
+        : least === nose ? [sin * nose, cos * nose] : [-sin * tail, -cos * tail]
+      return { x, z, up, vx: velocity.x, vz: velocity.z, sx: cos * left, sz: -sin * left }
+    }
+  }
+  // The metal keeps what it took. (nx, nz) points out of the thing, which now stands
+  // `far` metres from the middle of the car on that side.
+  function crush(v, nx, nz, x, z, far, narrow) {
+    const a = v.group.rotation.y
+    const X = -(nx * Math.cos(a) - nz * Math.sin(a)), Z = -(nx * Math.sin(a) + nz * Math.cos(a))
+    const [ahead, side] = local(v, x, z)
+    const lost = dent(v, { x: X, z: Z, far: far + 0.05, at: side * Z - ahead * X, wide: narrow })
+    // A shorter nose meets the next wall later.
+    const end = Z > 0.7 ? 0 : Z < -0.7 ? 1 : -1
+    if (lost && end >= 0) v.body.crushed[end] = clamp((v.half ?? 2.24) - far, v.body.crushed[end], crumple)
+  }
+  // One entry for each circle of the car in this frame: the deepest it was in something.
+  const marks = [null, null, null]
+  const note = (i, depth, nx, nz, x, z, far, narrow, other) => {
+    if (depth > 0.07 && !(marks[i]?.depth >= depth)) marks[i] = { depth, nx, nz, x, z, far, narrow, other }
+  }
+  const partner = { velocity: null, yawRate: 0, mass: 0 }
 
   function drive(car, dt, velocity, yaw, steer, throttle, boost, drift) {
     const p = car.pos,
@@ -469,36 +504,70 @@ export function interactions(people, garage, fleet, onNote, onCoals, onDuck, onS
       h = dt / steps
     let landing = 0,
       flight = 0
+    marks.fill(null)
     for (let n = 0; n < steps; n++) {
       const before = forward(yaw)
       const a = propel(b, velocity, yaw, steer, throttle, boost, drift, h, car.name === 'electric GT')
       const dir = forward(a)
-      const x = p.x + velocity.x * h,
-        z = p.z + velocity.z * h
       const motion = velocity.clone().normalize(),
         force = velocity.length()
-      let blocked = false
       const pitch = Math.sin(car.group.rotation.x)
       const free = landedAmong(car, before, pitch)
-      for (const s of probes) {
+      let shut = false, hardest = 0, spot = null
+      for (const [i, whole] of probes.entries()) {
+        // A crushed nose or tail is shorter.
+        const s = i === 1 ? 0 : whole - Math.sign(whole) * b.crushed[i ? 0 : 1]
+        const x = p.x + velocity.x * h,
+          z = p.z + velocity.z * h
         const X = x + dir.x * s,
           Z = z + dir.z * s
         const Y = p.y - pitch * s
         const ox = p.x + before.x * s,
           oz = p.z + before.z * s
         const at = V(X, Y + 0.59, Z)
-        let normal = null
+        const held = b.press[i] > 0
+        let deepest = 0
+        const meet = (wx, wz, narrow) => {
+          const far = Math.hypot(wx, wz)
+          // Right in the middle of something there is no way out to push to.
+          if (far < 1e-6 || far >= radius) return
+          const nx = wx / far, nz = wz / far, depth = radius - far
+          // What a car already stands in lets it go, only not deeper.
+          if (!held && depth > crumple && nx * (X - ox) + nz * (Z - oz) >= 0) return
+          const closing = held ? 0 : -(velocity.x * nx + velocity.z * nz)
+          const taken = meetWall(b, velocity, dir.x * s, dir.z * s, nx, nz, depth, h)
+          deepest = Math.max(deepest, depth)
+          if (taken > 0) {
+            if (closing > hardest) (hardest = closing), (spot = V(X - nx * far, Y + 0.59, Z - nz * far))
+            b.skid = Math.max(b.skid, Math.min(1, taken / 1.2))
+            b.pitchRate += clamp(taken * 0.05, 0, 0.3) * Math.sign(s) * Math.abs(nx * dir.x + nz * dir.z)
+            b.rollRate += clamp(taken * 0.1, 0, 0.4) * (nx * -dir.z + nz * dir.x)
+            note(i, depth, nx, nz, X - nx * far, Z - nz * far, -(nx * dir.x + nz * dir.z) * s + far, narrow)
+          }
+          if (depth > crumple) {
+            p.x += nx * (depth - crumple)
+            p.z += nz * (depth - crumple)
+          }
+        }
         if (!onMap(X, Z, radius)) {
-          normal = V(
+          // The end of the map does not give way.
+          const normal = V(
             !onMap(X, oz, radius) ? Math.sign(ox - X) : 0,
             0,
             !onMap(ox, Z, radius) ? Math.sign(oz - Z) : 0,
           ).normalize()
-          if (!normal.lengthSq()) normal = motion.clone().negate()
+          if (!normal.lengthSq()) normal.copy(motion).negate()
+          const closing = Math.max(0, -velocity.dot(normal))
+          crash(at.clone().addScaledVector(normal, -0.8), closing)
+          velocity.addScaledVector(normal, closing)
+          shut ||= (X - ox) * normal.x + (Z - oz) * normal.z < 0
         }
         if (inCentre(X)) {
-          const into = (wall) => wall && wall.x * (X - ox) + wall.z * (Z - oz) < 0 && V(wall.x, 0, wall.z).normalize()
-          normal = into(streets.contact(X, Z, radius, Y)) || into(!free && carWall(X, Z, radius, Y, ox, oz)) || normal
+          const wall = streets.contact(X, Z, radius, Y)
+          if (wall) meet(wall.x, wall.z)
+          // While it is pressed into something, that thing stays solid however deep it is in it.
+          const thing = !free && (held ? carWall(X, Z, radius, Y) : carWall(X, Z, radius, Y, ox, oz))
+          if (thing) meet(thing.x, thing.z, thing.thin)
         } else
           for (const o of obstacles) {
             if (o.down || !near(X, Z, o, radius) || !overlapsHeight(o, Y)) continue
@@ -506,57 +575,48 @@ export function interactions(people, garage, fleet, onNote, onCoals, onDuck, onS
             if (o.rail && Y > ground(o.x, Z) + 0.99) continue
             const dx = X - clamp(X, o.x - o.w, o.x + o.w),
               dz = Z - clamp(Z, o.z - o.d, o.z + o.d)
-            const d = Math.hypot(dx, dz)
-            if (d >= radius) continue
+            if (Math.hypot(dx, dz) >= radius) continue
             if (o.parts && force > 0.38) {
               knockProp(o, motion, force)
               crash(V(o.x, o.y + 0.43, o.z), Math.max(force * 0.56, 2))
-            } else if (dx * (X - ox) + dz * (Z - oz) < -1e-8) {
-              normal = V(dx, 0, dz).normalize()
-              break
-            }
+              velocity.multiplyScalar(0.985)
+            } else meet(dx, dz, o.w < 0.35 && o.d < 0.35 ? 0.45 : 0)
           }
-        if (normal) {
-          const closing = Math.max(0, -velocity.dot(normal))
-          crash(at.addScaledVector(normal, -0.8), closing)
-          velocity.addScaledVector(normal, closing * (closing > 3 ? 1.23 : 1))
-          velocity.multiplyScalar(0.965)
-          b.yawRate *= 0.4
-          b.pitchRate += clamp(closing * 0.032, 0, 0.65) * Math.sign(s)
-          blocked = true
-          if (throttle && force < 4 && inCentre(X) && along(car, velocity, dir, before, h, free)) {
-            yaw = a
-            for (const s of probes)
-              knockDown(p.x + dir.x * s, p.y - pitch * s, p.z + dir.z * s, motion, force, velocity)
-          }
-          break
-        }
-        knockDown(X, Y, Z, motion, force, velocity)
+        knockDown(car, s, X, Y, Z, motion, force, velocity)
         for (const v of cars) {
           if (v === car || dist(v.pos, at) > 3.32 + (v.reach ?? 1.32) - 1.32 || Math.abs(Y - v.pos.y) > 1.65) continue
-          const contact = closest(v, at)
-          if (dist(at, contact) >= (v.girth ?? 0.93) + 0.93) continue
-          const normal = contact.clone().sub(at).setY(0).normalize()
+          const contact = closest(v, at),
+            far = dist(at, contact), both = (v.girth ?? 0.93) + radius
+          if (far >= both || far < 1e-6) continue
+          const nx = (at.x - contact.x) / far, nz = (at.z - contact.z) / far, depth = both - far
+          // Where it is pressed already, the way out is free.
           const incoming = fleet.find((entry) => entry.car === v)
-          const other =
-            v.hit?.v ?? (incoming ? carDir(v).multiplyScalar(incoming.rolling ?? incoming.speed) : V())
-          const closing = velocity.clone().sub(other).dot(normal)
-          if (inCentre(X) && (X - ox) * normal.x + (Z - oz) * normal.z > 1e-7) {
-            blocked = true
-            if (v.hit?.time < 0.22) velocity.addScaledVector(normal, -Math.max(0, closing))
-          }
-          if (closing <= 0.08 || v.hit?.time < 0.22) continue
-          const impulse = (closing * 1.29 * v.mass) / (car.mass + v.mass)
+          partner.velocity = v.hit?.v ?? (incoming ? carDir(v).multiplyScalar(incoming.rolling ?? incoming.speed) : V())
+          partner.yawRate = -(v.hit?.spin ?? 0)
           // A bus hardly notices.
-          if (!v.bus) shove(v, normal, clamp((impulse * car.mass) / v.mass, 2.1, 24))
-          crash(at.clone().addScaledVector(normal, 0.88), closing)
-          velocity.addScaledVector(normal, -impulse)
-          b.yawRate += clamp((dir.x * normal.z - dir.z * normal.x) * s * impulse * 0.14, -1.45, 1.45)
+          partner.mass = v.bus ? Infinity : v.mass
+          const cx = X - nx * radius, cz = Z - nz * radius
+          const closing = held ? 0 : (partner.velocity.x - velocity.x) * nx + (partner.velocity.z - velocity.z) * nz
+          const taken = meetCar(b, velocity, car.mass, partner, cx - x, cz - z, cx - v.pos.x, cz - v.pos.z, nx, nz, depth, h)
+          deepest = Math.max(deepest, depth)
+          if (depth > crumple) {
+            p.x += nx * (depth - crumple)
+            p.z += nz * (depth - crumple)
+          }
+          if (!taken) continue
+          if (!v.bus) shove(v, partner)
+          if (closing > hardest) (hardest = closing), (spot = V(cx, Y + 0.59, cz))
+          b.skid = Math.max(b.skid, Math.min(1, taken / 1.5))
+          b.pitchRate += clamp(taken * 0.05, 0, 0.3) * Math.sign(s) * Math.abs(nx * dir.x + nz * dir.z)
+          // The two share the damage.
+          note(i, depth / 2, nx, nz, cx, cz, -(nx * dir.x + nz * dir.z) * s + radius - depth / 2, 0.8, v)
         }
+        b.press[i] = deepest
       }
-      if (!blocked) {
-        p.x = x
-        p.z = z
+      if (hardest > 0) crash(spot, hardest)
+      if (!shut) {
+        p.x += velocity.x * h
+        p.z += velocity.z * h
         yaw = a
       }
       const airborne = b.hang
@@ -566,6 +626,16 @@ export function interactions(people, garage, fleet, onNote, onCoals, onDuck, onS
         flight = Math.max(flight, airborne)
         crash(p.clone().add(V(0, 0.14, 0)), hit * 1.16)
         velocity.multiplyScalar(1 - clamp((hit - 2.45) * 0.015, 0, 0.36))
+      }
+    }
+    car.group.rotation.y = PI - yaw
+    for (const m of marks) {
+      if (!m) continue
+      crush(car, m.nx, m.nz, m.x, m.z, m.far, m.narrow)
+      if (m.other && !m.other.bus) {
+        const [ahead, side] = local(m.other, m.x, m.z), a = m.other.group.rotation.y
+        const X = m.nx * Math.cos(a) - m.nz * Math.sin(a), Z = m.nx * Math.sin(a) + m.nz * Math.cos(a)
+        crush(m.other, -m.nx, -m.nz, m.x, m.z, ahead * Z + side * X - m.depth, 0.8)
       }
     }
     return { speed: velocity.x * Math.sin(yaw) - velocity.z * Math.cos(yaw), yaw, landing, flight }
@@ -579,7 +649,11 @@ export function interactions(people, garage, fleet, onNote, onCoals, onDuck, onS
       if (actor.hit) react(actor, dt, slide, ground)
       if (actor.wet) actor.wet = Math.max(0, actor.wet - dt)
     }
-    for (const v of cars) if (v.hit) coast(v, dt)
+    for (const v of cars) {
+      if (v.hit) coast(v, dt)
+      // Traffic comes back repaired, once it is out of sight.
+      if (v.dents && !garage.includes(v) && dist(v.pos, p) > 120) mend(v)
+    }
     topple(dt, p)
     tickSparks(dt)
   }
@@ -637,6 +711,7 @@ export function interactions(people, garage, fleet, onNote, onCoals, onDuck, onS
   return {
     cars,
     drive,
+    mend,
     sight,
     swivel,
     spray,

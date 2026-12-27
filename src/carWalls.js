@@ -14,7 +14,7 @@ export function carWalls({ boxes, posts }) {
   const cells = new Map()
   function add(x, z, w, d, angle, low, top) {
     const c = Math.cos(angle), s = Math.sin(angle)
-    const item = { x, z, w, d, c, s, low, top }
+    const item = { x, z, w, d, c, s, low, top, thin: Math.max(w, d) < 0.35 ? 0.45 : 0 }
     // A car's circle is 0.93 m. Everything it can touch is in the cell under its middle.
     const a = Math.abs(c) * w + Math.abs(s) * d + 1, b = Math.abs(s) * w + Math.abs(c) * d + 1
     for (let i = Math.floor((x - a) / size); i <= Math.floor((x + a) / size); i++)
@@ -61,6 +61,7 @@ export function carWalls({ boxes, posts }) {
       if (far >= best || (fromX !== undefined && deep(o, fromX, fromZ, r))) continue
       best = far
       found = way
+      found.thin = o.thin
     }
     return found
   }

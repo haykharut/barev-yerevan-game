@@ -5,8 +5,10 @@ const limit = (x, max) => Math.max(-max, Math.min(max, x))
 const approach = (a, b, rate, h) => b + (a - b) * Math.exp(-rate * h)
 export const stepCount = (dt) => Math.max(1, Math.ceil(dt * 120))
 
-export function chassis() {
+// tall: how high the weight sits, 1 for a saloon. A tall car leans and dives more.
+export function chassis(tall = 1) {
   return {
+    tall,
     grade: 0,
     gradeX: 0,
     vertical: 0,
@@ -20,6 +22,11 @@ export function chassis() {
     // See landedAmong() in impacts.js.
     jumped: false,
     among: false,
+    // How much the tyres slide after a blow, from 0 to 1, see crash.js.
+    skid: 0,
+    // How deep each circle of the car is in something, and how much shorter it became.
+    press: [0, 0, 0],
+    crushed: [0, 0],
   }
 }
 
@@ -33,13 +40,15 @@ export function propel(body, velocity, yaw, steer, throttle, boost, drift, h, gt
   }
   const s = Math.sin(yaw),
     c = Math.cos(yaw)
+  const skid = body.skid || 0
+  if (skid) body.skid = skid < 0.01 ? 0 : approach(skid, 0, 4.5, h)
   let forward = velocity.x * s - velocity.z * c
   const braking = throttle * forward < 0
   const limitSpeed = gt ? (boost ? 60 : 44) : boost ? 40 : 26
   const steerAngle = (steer * (drift ? 0.73 : 0.57)) / (1 + Math.abs(forward) * 0.084)
   const turning = (forward * Math.tan(steerAngle)) / 2.81
   const target = limit(turning, drift ? 2.45 : 1.86)
-  body.yawRate = approach(body.yawRate, target, grip * (drift ? 6.6 : 10), h)
+  body.yawRate = approach(body.yawRate, target, grip * (drift ? 6.6 : 10) * (1 - 0.75 * skid), h)
   const next = yaw + body.yawRate * h
   const nx = Math.sin(next),
     nz = -Math.cos(next)
@@ -65,11 +74,11 @@ export function propel(body, velocity, yaw, steer, throttle, boost, drift, h, gt
   // The handbrake lets the rear tyres slide without rotating the velocity instantly.
   const side = parked
     ? 0
-    : approach(lateral + (downhill * nx - lateralGravity * nz) * traction, 0, (drift ? 2.1 : 14) * grip, h)
+    : approach(lateral + (downhill * nx - lateralGravity * nz) * traction, 0, (drift ? 2.1 : 14) * (1 - 0.8 * skid) * grip, h)
   velocity.x = nx * forward - nz * side
   velocity.z = nz * forward + nx * side
-  body.pitchRate -= limit(accel, 16) * 0.27 * traction
-  body.rollRate += limit(forward * body.yawRate, 18) * 0.47 * traction
+  body.pitchRate -= limit(accel, 16) * 0.27 * (body.tall ?? 1) * traction
+  body.rollRate += limit(forward * body.yawRate, 18) * 0.47 * (body.tall ?? 1) * traction
   return next
 }
 
@@ -168,38 +177,4 @@ export function suspension(car, yaw, velocity, h, sample) {
     b.hang = 0
   }
   return shock
-}
-
-// On a slope the hill presses a car against the wall beside it, and it could not move in any
-// direction. A slow car with the gas on slides along the wall instead and can turn away from it.
-// touches(x, z, s) gives the ways out of everything the circle s metres ahead of the middle is
-// in. Returns where the car gets to, or nothing if it would end up deeper in a wall.
-export function slideAlong(p, velocity, dir, before, h, probes, radius, touches) {
-  let x = p.x + velocity.x * h,
-    z = p.z + velocity.z * h
-  const deep = (x, z, d, push) => {
-    let most = 0
-    for (const s of probes)
-      for (const wall of touches(x + d.x * s, z + d.z * s, s)) {
-        if (!wall) continue
-        const far = Math.hypot(wall.x, wall.z)
-        most = Math.max(most, radius - far)
-        // Out of a wall it goes two centimetres at a time, so that it does not jump.
-        if (far > 0) push?.((wall.x / far) * Math.min(radius - far + 0.001, 0.02), (wall.z / far) * Math.min(radius - far + 0.001, 0.02))
-      }
-    return most
-  }
-  for (let round = 0; round < 4; round++) {
-    let a = 0,
-      b = 0
-    const most = deep(x, z, dir, (dx, dz) => {
-      a += dx
-      b += dz
-    })
-    if (!most) break
-    x += a
-    z += b
-  }
-  if (deep(x, z, dir) > Math.max(0, deep(p.x, p.z, before) - 0.0005)) return null
-  return { x, z }
 }
