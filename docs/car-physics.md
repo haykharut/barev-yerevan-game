@@ -1,4 +1,4 @@
-# Car physics: plan and two iterations
+# Car physics: plan and three iterations
 
 Branch `hayk/car-physics`, on top of the richer streets pull request (`14895fd`). Working notes. Drop this file before a pull request.
 
@@ -17,7 +17,7 @@ Branch `hayk/car-physics`, on top of the richer streets pull request (`14895fd`)
 - **Dents** (`src/dents.js`): the metal folds back to where the wall was. The bonnet rises, posts leave a narrow mark, wheels are pushed back a little, the cabin stays. A crushed nose is shorter for the next contact too.
 - **Repair**: R, fast travel, or a traffic car that is 120 m away.
 - **People** (`src/ragdoll.js`, `carried`): the body folds onto the bonnet and rolls off to the side. The car slows down, dives, leans to that side and keeps a small dent.
-- **Weight**: tall cars lean and dive more (`tall` in `chassis()`).
+- **Weight**: tall cars lean and dive more (`tall` in `rides.js`).
 
 ## Numbers to turn
 
@@ -29,7 +29,7 @@ Branch `hayk/car-physics`, on top of the richer streets pull request (`14895fd`)
 | Bounce | `bounce` | 1.3 m/s |
 | How much a person slows the car | `weight()` | 0.45 m/s + 7.5% |
 | How high people fly | `carried()`, 1.2 | m/s |
-| Lean of tall cars | `tall` in `actors.js` | 0.9 to 1.6 |
+| Lean of tall cars | `rideOf()` in `rides.js` | 0.9 to 1.6 |
 
 ## Iteration 2: handling
 
@@ -53,14 +53,29 @@ Radius two seconds into the turn at just over half throttle.
 
 Numbers to turn in `tyres.js`: `hold` 20.5 (grip, higher turns tighter), handbrake `0.5` (lower slides more), `help` 0.8 and 0.35 (lower is harder to catch), camera `0.4` in `game.js`.
 
+## Iteration 3: every kind of car
+
+`src/rides.js` is one table: pull, brakes, grip, tail, turning, spring, damping and how low the weight sits, each against a plain saloon. Set by hand for feel, not measured on real cars.
+
+| Car | 0 to 70 km/h | Stops from 72 km/h | Lean in a hard turn |
+| --- | --- | --- | --- |
+| Electric GT | 1.5 s | 9 m | 1.1° |
+| Electric SUV | 2.0 s | 10 m | 1.8° |
+| Saloon | 2.3 s | 10 m | 2.3° |
+| Old saloon | 3.4 s | 13 m | 3.3° |
+| Off-roader | 2.5 s | 12 m | 5.5° |
+| Fire engine | 4.6 s | 14 m | 3.3° |
+
+Calculated on flat ground, in the game the lean is larger. Top speeds are the same, only the fire engine stops at 90 km/h. A light car is slowed more by a person. The electric GT now weighs 2080 kg in a crash. Mount Aragats has none of this, and the lean that iteration 1 changed there is back to what it was.
+
+City Circuit uses the electric GT. Wedding Express measures the force in corners, which is lower since iteration 2. Neither was played through.
+
 ## Next
 
 1. **Playtest this first** and settle the numbers above.
 2. **Damage that matters**: pull to one side, lamps that go out, steam, a loose bumper. Needs a decision: does damage slow the car, or is it only looks?
-3. **Suspension**: springs per car, so an off-roader wallows and the electric cars stay flat. Now all cars share one spring.
-4. **Weight in driving**: heavy cars pull away and brake more slowly. This changes the timed missions, so check Wedding Express.
-5. **Parts**: glass that cracks, doors and bumpers that hang or fall off.
-6. **Mount Aragats** has its own driving code and still has the old contacts and the old handling.
+3. **Parts**: glass that cracks, doors and bumpers that hang or fall off.
+4. **Mount Aragats** has its own driving code and still has the old contacts and the old handling.
 
 ## Not checked
 

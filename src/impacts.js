@@ -442,7 +442,8 @@ export function interactions(people, garage, fleet, onNote, onCoals, onDuck, onS
       knockPerson(actor, shoved(X, Z, q, motion), force, bumper(car, velocity))
       impact()
       // A person weighs something: the nose dips, the car slows down and pulls to that side.
-      const lost = weight(force), b = car.body, way = carDir(car)
+      // A light car feels it more.
+      const lost = weight(force) * clamp(1680 / car.mass, 0.4, 1.35), b = car.body, way = carDir(car)
       const aside = clamp((q.x - X) * -way.z + (q.z - Z) * way.x, -0.9, 0.9)
       velocity.multiplyScalar(1 - lost / Math.max(force, 0.1))
       b.pitchRate += Math.sign(s || 1) * clamp(lost * 0.4, 0, 0.7)
@@ -507,7 +508,7 @@ export function interactions(people, garage, fleet, onNote, onCoals, onDuck, onS
     marks.fill(null)
     for (let n = 0; n < steps; n++) {
       const before = forward(yaw)
-      const a = propel(b, velocity, yaw, steer, throttle, boost, drift, h, car.name === 'electric GT', true)
+      const a = propel(b, velocity, yaw, steer, throttle, boost, drift, h, car.name === 'electric GT', car.ride)
       const dir = forward(a)
       const motion = velocity.clone().normalize(),
         force = velocity.length()

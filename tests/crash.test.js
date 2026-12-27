@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { rideOf } from '../src/rides.js'
 import { chassis, propel } from '../src/dynamics.js'
 import { crumple, girth, meetCar, meetWall, reach, weight } from '../src/crash.js'
 
@@ -10,7 +11,7 @@ function scrape(degrees, speed, seconds = 1) {
   const v = { x: d.x * speed, z: d.z * speed }, p = { x: -girth - reach * d.x - 0.02, z: 0 }
   let yaw = start, deepest = 0
   for (let i = 0; i < seconds * 120; i++) {
-    yaw = propel(body, v, yaw, 0, 1, false, false, h, false, true)
+    yaw = propel(body, v, yaw, 0, 1, false, false, h, false, rideOf('sedan'))
     const to = way(yaw)
     for (const s of [-reach, 0, reach]) {
       const depth = p.x + v.x * h + to.x * s + girth

@@ -1787,7 +1787,7 @@ export function game(world, home) {
     v.group.rotation.set(0, PI - angle, 0, 'YXZ')
     if (inCentre(x) && !onSteps(x, z)) alignToRoad(v)
     v.hit = null
-    v.body = chassis(v.body.tall)
+    v.body = chassis()
     // Back on the road it is as good as new. That goes for R too.
     contacts.mend(v)
     ride(v)
@@ -1815,7 +1815,7 @@ export function game(world, home) {
   function respawnCar() {
     park()
     car = garage[0]
-    car.body = chassis(car.body.tall)
+    car.body = chassis()
     contacts.mend(car)
     car.pos.copy(parkingSpot(car, gtAtGarden.x, gtAtGarden.z, gtAtGarden.yaw))
     car.pos.y += 0.008

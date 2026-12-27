@@ -58,9 +58,10 @@ import { east, south, inCentre, streets } from './streets.js'
 import { drenched, splashed } from './splashed.js'
 import { resident, residentWhenSeen } from './residents.js'
 import { chassis } from './dynamics.js'
+import { rideOf } from './rides.js'
 import { unwear, wear } from './dents.js'
 import * as T from 'three'
-import { firstLocal, localCar, yerevanMix } from './yerevanMix.js'
+import { firstLocal, localCar, localNames, yerevanMix } from './yerevanMix.js'
 import { paint, models, mat, scene, mesh, std, V, PI, closeAutos, damp, rnd, pick, phone, warmUp } from './engine.js'
 import { ground, levels } from './cascade.js'
 export const delta = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a))
@@ -812,7 +813,6 @@ export function vehicle(i, x, z, angle, paintColor, cab = false, service = null)
   const local = localCar(i)
   const name = ['electric GT', 'sedan', 'hatchback', 'electric GT', 'SUV', 'SUV', 'electric GT'][i] ?? local.name
   const roof = [1.405, 1.51, 1.48, 1.405, 1.78, 1.78, 1.405][i] ?? local.roof
-  const tall = Math.min(1.6, Math.max(0.9, 1 + ((service?.roof ?? roof) - 1.48) * 1.35))
   return {
     obj,
     group,
@@ -827,8 +827,10 @@ export function vehicle(i, x, z, angle, paintColor, cab = false, service = null)
     roof: service?.roof ?? roof,
     shadow,
     axles,
-    body: chassis(tall),
-    mass: service ? service.mass : local ? local.mass : name === 'SUV' ? 2070 : name === 'hatchback' ? 1290 : 1680,
+    body: chassis(),
+    // Not the name: a taxi drives like the car it is.
+    ride: rideOf(service?.kind ?? (local ? localNames[i - firstLocal] : name), service?.roof ?? roof),
+    mass: service ? service.mass : local ? local.mass : name === 'SUV' ? 2070 : name === 'hatchback' ? 1290 : name === 'electric GT' ? 2080 : 1680,
     wheels,
     pos: group.position,
     detail(distanceSquared, smooth = false, player = null) {
